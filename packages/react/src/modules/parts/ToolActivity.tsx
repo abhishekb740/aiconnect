@@ -1,7 +1,7 @@
 // The tool calls of a turn as they run: a cyan light while the site's tool works, a check once its
 // result is back, and the arguments the visitor's AI chose, so the visitor sees what was searched. A tool
-// still working when the answer ended keeps a still light. The tools the site keeps out of `visibleTools` run
-// without a line.
+// still working when the answer ended gets a grey light that holds still: since Stop ends the answer without
+// waiting for the tool, its result never comes. The tools the site keeps out of `visibleTools` run without a line.
 
 import { isToolError } from '@tensorpass/aiconnect';
 import type { ToolActivity as Activity } from '../../useAiChat.ts';

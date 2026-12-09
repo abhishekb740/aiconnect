@@ -91,6 +91,11 @@
   animation: aic-pulse 1.1s ease-in-out infinite;
 }
 
+/* A tool the ended answer left without a result: a grey dot that holds still, on a grey ring. */
+.aic-tool[data-status='stopped'] .aic-tool-light {
+  background: color-mix(in srgb, var(--aic-muted) 14%, var(--aic-surface));
+}
+
 .aic-tool[data-status='stopped'] .aic-tool-light::before {
   content: '';
   width: 7px;

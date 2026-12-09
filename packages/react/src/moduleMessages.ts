@@ -242,7 +242,7 @@ const arModules: ModuleMessages = {
   toolRunning: 'قيد التشغيل',
   toolDone: 'تم',
   toolFailed: 'فشل',
-  toolStopped: 'توقف',
+  toolStopped: 'متوقف',
   connect: 'اربط الذكاء الاصطناعي الخاص بك',
   pendingText: 'سؤالك جاهز. اربط الذكاء الاصطناعي الخاص بك لرؤية الإجابة.',
   retry: 'إعادة المحاولة',
