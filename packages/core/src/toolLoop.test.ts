@@ -246,6 +246,19 @@ test('stopping a conversation while a tool hangs ends it at once, with no tool r
   assert.equal(session.requests.length, 1);
 });
 
+test('stopping a conversation while the tool catalog hangs ends it at once, before the model is asked', async () => {
+  const controller = new AbortController();
+  const hanging: ToolSource = { ...tools, listTools: () => {
+    queueMicrotask(() => controller.abort());
+    return new Promise(() => {});
+  } };
+  const session = scriptedSession([{ role: 'assistant', content: 'Try Piranesi.' }]);
+  await assert.rejects(runConversation({
+    session, tools: hanging, signal: controller.signal, messages: [{ role: 'user', content: 'x' }],
+  }), (error) => (error as Error).name === 'AbortError');
+  assert.equal(session.requests.length, 0);
+});
+
 test('a tool that rejects because the conversation stopped ends it, with no tool error', async () => {
   const controller = new AbortController();
   const cancelled: ToolSource = { ...tools, callTool: (_name, _args, options) => new Promise<string>((_, reject) => {
