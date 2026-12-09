@@ -113,6 +113,16 @@ test('a tool still working when the visitor stopped the answer shows as stopped,
   assert.ok(hostList.includes('data-status="running"'), hostList);
 });
 
+test('a divider in the answer is drawn as a line, with the caret after it while the answer streams', () => {
+  const text = 'Shipping takes 3 days.\n\n---\n\nReturns are free.\n\n* * *';
+  const draw = (streaming: boolean) => renderToStaticMarkup(createElement(parts.PartsProvider, {
+    children: createElement(parts.AnswerText, { text, streaming, linkAllowed: NO_LINKS }),
+  }));
+  assert.match(draw(false), /<p>Shipping takes 3 days\.<\/p><hr\/><p>Returns are free\.<\/p><hr\/><\/div>/);
+  assert.doesNotMatch(draw(false), /---|\* \*|<ul>/);
+  assert.match(draw(true), /<hr\/><span class="aic-caret" aria-hidden="true"><\/span><\/div>/);
+});
+
 test('the entry exports the parts a host draws, and nothing else at run time', () => {
   assert.deepEqual(Object.keys(parts).sort(), [
     'AnswerText', 'AttachButton', 'AttachmentChip', 'Composer', 'ComposerAttachments', 'DropZone', 'Lightbox',
