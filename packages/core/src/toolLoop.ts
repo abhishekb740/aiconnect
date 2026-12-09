@@ -251,7 +251,7 @@ export async function runConversation(options: ConversationOptions): Promise<Cha
   for (let step = 0; step < maxSteps; step += 1) {
     // The last step offers no tools, so the model has to conclude.
     const offered = tools && step < maxSteps - 1
-      ? await untilStopped(catalog ??= tools.listTools(), run.signal)
+      ? await untilStopped(catalog ??= tools.listTools({ signal: run.signal }), run.signal)
       : undefined;
     const response = await askModel(run, offered);
     refuseCutToolCalls(response);
