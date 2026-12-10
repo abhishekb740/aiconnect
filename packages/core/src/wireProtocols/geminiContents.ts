@@ -6,13 +6,13 @@
 
 import { textOf } from '../chatContent.ts';
 import type {
-  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ToolCall, ToolChoice, ToolDefinition, Usage,
+  ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ToolCall, ToolDefinition, Usage,
 } from '../types.ts';
 import { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
-import { EMPTY_PARAMETERS, filePart, unsupported, userContent } from './wireProtocol.ts';
-import type { AnswerContext, WireProtocol, WireRequest } from './wireProtocol.ts';
+import { allowedToolUse, EMPTY_PARAMETERS, filePart, unsupported, userContent } from './wireProtocol.ts';
+import type { AnswerContext, ToolMode, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
 
 interface WirePart {
   text?: string;
@@ -20,7 +20,7 @@ interface WirePart {
   inlineData?: { mimeType: string; data: string; displayName?: string };
   fileData?: { mimeType?: string; fileUri: string };
   functionCall?: { id?: string; name: string; args?: Record<string, unknown> };
-  functionResponse?: { id?: string; name: string; response?: unknown };
+  functionResponse?: { id?: string; name: string; response?: unknown; parts?: unknown[] };
 }
 
 interface WireContent {
@@ -70,7 +70,7 @@ const FINISH_REASONS: Record<FinishReason, string> = {
   contentFilter: 'SAFETY',
 };
 
-const TOOL_MODES: Record<string, ToolChoice> = { AUTO: 'auto', NONE: 'none', ANY: 'required', VALIDATED: 'auto' };
+const TOOL_MODES: Record<string, ToolMode> = { AUTO: 'auto', NONE: 'none', ANY: 'required', VALIDATED: 'auto' };
 
 const GOOGLE_STATUSES: Record<number, string> = {
   400: 'INVALID_ARGUMENT',
@@ -81,13 +81,22 @@ const GOOGLE_STATUSES: Record<number, string> = {
   503: 'UNAVAILABLE',
 };
 
-// Gemini's OpenAPI style schema as JSON Schema: lower case types, `nullable` as a null type, and
-// no `propertyOrdering`, which other providers refuse. A nullable enum lists null among its values too,
-// since JSON Schema checks `enum` apart from `type` and would refuse the null the type allows.
+// The bounds Gemini's schema holds as int64, which its JSON, and so the types of Google's Gen AI SDK, write as
+// strings, such as `minItems: '1'`. JSON Schema takes them as integers only.
+const INT64_BOUNDS = ['minItems', 'maxItems', 'minLength', 'maxLength', 'minProperties', 'maxProperties'];
+
+// Gemini's OpenAPI style schema as JSON Schema: lower case types, `nullable` as a null type, int64 bounds
+// as numbers, and no `propertyOrdering`, which other providers refuse. A nullable enum lists null among its
+// values too, since JSON Schema checks `enum` apart from `type` and would refuse the null the type allows.
 function jsonSchemaOf(schema: JsonSchema): JsonSchema {
   const converted: JsonSchema = { ...schema };
   delete converted.propertyOrdering;
   delete converted.nullable;
+  for (const key of INT64_BOUNDS) {
+    if (typeof schema[key] === 'string' && /^\d+$/.test(schema[key])) {
+      converted[key] = Number(schema[key]);
+    }
+  }
   if (typeof schema.type === 'string') {
     const type = schema.type.toLowerCase();
     converted.type = schema.nullable ? [type, 'null'] : type;
@@ -154,8 +163,13 @@ function answeredCall(reading: Reading, response: NonNullable<WirePart['function
 
 function readUser(reading: Reading, parts: WirePart[]): void {
   for (const part of parts.filter((candidate) => candidate.functionResponse)) {
-    const call = answeredCall(reading, part.functionResponse!);
-    const content = JSON.stringify(part.functionResponse!.response ?? {});
+    const response = part.functionResponse!;
+    // The parts of a function response are its images and files, which the wallet's chat format has no place for.
+    if (response.parts?.length) {
+      throw unsupported('images or files inside tool results');
+    }
+    const call = answeredCall(reading, response);
+    const content = JSON.stringify(response.response ?? {});
     reading.messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content });
   }
   const rest = parts.filter((part) => !part.functionResponse).map(partOf);
@@ -200,20 +214,13 @@ function readTools(tools: GenerateBody['tools']): ToolDefinition[] | undefined {
   });
 }
 
-// `allowedFunctionNames` limits the calls the model may make to those functions, so the model is offered only
-// them: the shared tool choice can name one tool, not several.
-function allowedTools(tools: ToolDefinition[] | undefined, config: GenerateBody['toolConfig']) {
-  const names = config?.functionCallingConfig?.allowedFunctionNames ?? [];
-  return tools && names.length ? tools.filter((tool) => names.includes(tool.name)) : tools;
-}
-
-function readToolChoice(config: GenerateBody['toolConfig']): ToolChoice | undefined {
-  const calling = config?.functionCallingConfig;
+// `allowedFunctionNames` names the functions the model may call, in the calling mode.
+function readToolUse(body: GenerateBody): ToolUse {
+  const tools = readTools(body.tools);
+  const calling = body.toolConfig?.functionCallingConfig;
+  const mode = calling?.mode ? TOOL_MODES[calling.mode] : undefined;
   const names = calling?.allowedFunctionNames ?? [];
-  if (calling?.mode === 'ANY' && names.length === 1) {
-    return { name: names[0] };
-  }
-  return calling?.mode ? TOOL_MODES[calling.mode] : undefined;
+  return names.length ? allowedToolUse(tools, mode, names) : { tools, toolChoice: mode };
 }
 
 function read(raw: Record<string, unknown>, url: URL): WireRequest {
@@ -225,16 +232,17 @@ function read(raw: Record<string, unknown>, url: URL): WireRequest {
   const { responseJsonSchema, responseSchema } = generation;
   const schema = responseJsonSchema ?? (responseSchema ? jsonSchemaOf(responseSchema) : undefined);
   const json = generation.responseMimeType === 'application/json';
+  const { tools, toolChoice } = readToolUse(body);
   return {
     request: {
       messages: readMessages(body),
-      tools: allowedTools(readTools(body.tools), body.toolConfig),
+      tools,
       options: {
         maxTokens: generation.maxOutputTokens,
         temperature: generation.temperature,
         topP: generation.topP,
         stop: generation.stopSequences,
-        toolChoice: readToolChoice(body.toolConfig),
+        toolChoice,
         responseFormat: json ? { type: 'json', schema } : undefined,
       },
     },
