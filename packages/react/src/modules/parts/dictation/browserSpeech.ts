@@ -1,8 +1,9 @@
 // The browser's own speech recognition, for an account without a transcription service: Chrome, Edge and
 // Safari offer it, and Firefox does not yet. It writes the words while the visitor speaks; the whole
-// transcript comes with each result. Chrome sends the voice to Google's recognition service. Its on-device
-// recognition is left aside: asking whether a language is installed (`SpeechRecognition.available`)
-// crashed Chromium's page on 23 November 2026.
+// transcript comes with each result. A browser may end a recognition before the visitor does, as Chrome does
+// after a few seconds of silence, so a new one takes over and adds its words. Chrome sends the voice to
+// Google's recognition service. Its on-device recognition is left aside: asking whether a language is
+// installed (`SpeechRecognition.available`) crashed Chromium's page on 23 November 2026.
 
 interface RecognitionResultList {
   length: number;
@@ -53,13 +54,39 @@ export function startBrowserSpeech(language: string, hooks: SpeechHooks): Browse
   if (!Recognition) {
     throw new Error('The browser has no speech recognition');
   }
-  const recognition = new Recognition();
-  recognition.lang = language;
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.onresult = (event) => hooks.onText(transcript(event.results));
-  recognition.onerror = (event) => hooks.onError(event.error);
-  recognition.onend = () => hooks.onEnd();
-  recognition.start();
-  return { stop: () => recognition.stop(), cancel: () => recognition.abort() };
+  let recognition: Recognition;
+  let ending = false;
+  let kept = '';
+  let written = '';
+  const listen = () => {
+    recognition = new Recognition();
+    recognition.lang = language;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (event) => {
+      written = [kept, transcript(event.results)].filter(Boolean).join(' ');
+      hooks.onText(written);
+    };
+    recognition.onerror = (event) => hooks.onError(event.error);
+    recognition.onend = () => {
+      if (ending) {
+        hooks.onEnd();
+        return;
+      }
+      kept = written;
+      listen();
+    };
+    recognition.start();
+  };
+  listen();
+  return {
+    stop: () => {
+      ending = true;
+      recognition.stop();
+    },
+    cancel: () => {
+      ending = true;
+      recognition.abort();
+    },
+  };
 }
